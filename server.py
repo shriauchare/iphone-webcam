@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import ssl
+import sys
 from pathlib import Path
 
 import av
@@ -17,9 +18,15 @@ from aiortc import RTCPeerConnection, RTCSessionDescription
 
 from cert_utils import ensure_self_signed_cert, get_all_local_ips
 
-ROOT = Path(__file__).resolve().parent
-STATIC_DIR = ROOT / "static"
-CERTS_DIR = ROOT / "certs"
+if getattr(sys, "frozen", False):
+    BUNDLE_DIR = Path(sys._MEIPASS)
+    APP_DIR = Path(sys.executable).resolve().parent
+else:
+    BUNDLE_DIR = Path(__file__).resolve().parent
+    APP_DIR = BUNDLE_DIR
+
+STATIC_DIR = BUNDLE_DIR / "static"
+CERTS_DIR = APP_DIR / "certs"
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s: %(message)s")
 logger = logging.getLogger("iphone-webcam")

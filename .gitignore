@@ -3,3 +3,6 @@ certs/
 __pycache__/
 *.py[cod]
 *.log
+build/
+dist/
+*.spec
