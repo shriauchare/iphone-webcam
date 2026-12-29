@@ -44,20 +44,15 @@ You can pass custom settings to `server.py` (or edit `start.bat`):
 
 ## 3. Using This on a Different Windows PC
 
-### Prerequisites on the New PC
-1. **Python 3.10+** (check **"Add Python to PATH"** during installation).
-2. **OBS Studio** (installs the **OBS Virtual Camera** driver; you do not need to keep OBS open).
-
-### Copy & Setup Steps
-1. Copy the `iphone-webcam` folder to the new PC, **excluding** `.venv\` and `certs\` (both are machine-specific).
-   * Files to copy: `server.py`, `cert_utils.py`, `requirements.txt`, `start.bat`, `HOW_TO_USE.md`, and the `static\` folder.
-2. Open PowerShell or Command Prompt inside the copied folder and run:
+### Easiest Way (GitHub + One-Click `setup.bat`)
+1. Download or clone the repo on the new PC:
    ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\pip.exe install -r requirements.txt
+   git clone https://github.com/shriauchare/iphone-webcam.git
    ```
-3. Double-click `start.bat` and allow Python in **Windows Defender Firewall** on **Private networks** when prompted.
-4. Scan the new QR code with your iPhone and accept the new local certificate in Safari (**Show Details → Visit this website**).
+   *(Or click **Code → Download ZIP** on GitHub and extract it.)*
+2. Double-click **`setup.bat`** — it automatically checks/installs Python & OBS Studio (via `winget`), creates `.venv`, and installs all dependencies.
+3. Double-click **`start.bat`** and allow Python in **Windows Defender Firewall** on **Private networks**.
+4. Make sure your Wi-Fi is set to **Private** (not Public), scan the QR code, and accept the local certificate in Safari/Chrome.
 
 ---
 
