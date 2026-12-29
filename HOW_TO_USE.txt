@@ -1,0 +1,77 @@
+============================================================
+  PHONE WEBCAM FOR WINDOWS - HOW TO USE
+============================================================
+
+1. DAILY USE (WI-FI)
+--------------------
+1) Make sure OBS Studio is CLOSED (the app uses the OBS Virtual Camera driver directly).
+2) Double-click start.bat inside the project folder.
+3) Make sure your phone and PC are on the SAME Wi-Fi network.
+   - Note: Your PC's Wi-Fi profile should be set to "Private" (not "Public"),
+     otherwise Windows Firewall may block the connection.
+4) Scan the QR code shown in the terminal with your phone camera,
+   OR open https://localhost:8443/qr in your PC browser for a larger QR code.
+5) First time only (self-signed local HTTPS certificate):
+   - iPhone Safari : Tap "Show Details" -> "Visit this website"
+   - Android Chrome: Tap "Advanced" -> "Proceed to <IP> (unsafe)"
+6) Tap "Start Camera" on your phone.
+7) In Zoom, Google Meet, Teams, or Discord, select "OBS Virtual Camera".
+
+
+2. USING OVER USB / USB-C
+-------------------------
+Option A: Android USB-C (No Hotspot Needed)
+  1) Turn on "USB Debugging" on your Android phone (Settings -> Developer options).
+  2) Plug in the USB-C cable and run start.bat.
+  3) Double-click usb_android.bat.
+  4) Open https://localhost:8443/?mode=usb in Android Chrome.
+  5) Accept the certificate warning (first time) and tap "Start Camera".
+
+Option B: USB Tethering (iPhone or Android)
+  1) Plug your phone into your PC with a USB cable.
+  2) Enable USB Tethering:
+     - iPhone : Settings -> Personal Hotspot -> Allow Others to Join
+                (requires Apple Devices or iTunes installed on Windows)
+     - Android: Settings -> Hotspot & tethering -> USB tethering
+  3) Restart start.bat so it detects the USB network IP ("Alt / USB IP").
+  4) Open that https://<USB-IP>:8443 URL on your phone and tap "Start Camera".
+
+
+3. CONTROLS
+-----------
+On Your Phone:
+  - Start / Stop Camera : Start or stop streaming
+  - Camera: Back / Front: Switch between rear and front cameras
+  - Resolution          : 720p (Smooth), 1080p (HD), 480p (Low Latency)
+  - Zoom                : Slider appears if the active lens supports zoom
+  - Flashlight          : Turns rear LED on/off (back camera only)
+  - PC Crop: Fit / Fill : Fit = full frame with bars; Fill = center-crop 16:9
+  - Mirror              : Flip horizontally on both phone preview & PC output
+  - Mode                : Switch between Wi-Fi (WebRTC) and USB / TCP
+  - Keep Awake          : Keeps screen on while browser stays in foreground
+
+On Your PC Browser:
+  - Open https://localhost:8443/qr for a crisp QR code, live connection status,
+    and Fit/Fill + Mirror controls.
+
+
+4. INSTALL ON A NEW WINDOWS PC
+------------------------------
+1) Download or clone from GitHub:
+   https://github.com/shriauchare/iphone-webcam
+   (Click Code -> Download ZIP and extract, or use git clone.)
+2) Double-click setup.bat.
+   It automatically installs Python 3.12 & OBS Studio (if missing), creates .venv,
+   and installs all required Python packages.
+3) Double-click start.bat to run.
+
+
+5. TROUBLESHOOTING
+------------------
+- Camera not showing in Zoom / Meet:
+  * Check https://localhost:8443/qr — status must say "Connected".
+  * Close OBS Studio if it is open.
+  * Set your Windows Wi-Fi profile from "Public" to "Private".
+- Garbled QR code in terminal:
+  * Open https://localhost:8443/qr in your PC browser instead.
+============================================================
