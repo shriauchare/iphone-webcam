@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>iPhone Webcam</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --card: #181c24;
+      --border: #2a3140;
+      --text: #f3f5f8;
+      --muted: #98a2b3;
+      --accent: #3b82f6;
+      --danger: #ef4444;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      padding: 14px;
+      gap: 12px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    h1 {
+      font-size: 1.1rem;
+      margin: 0;
+      font-weight: 600;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--card);
+      border: 1px solid var(--border);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--danger); }
+
+    .preview-wrap {
+      position: relative;
+      width: 100%;
+      flex: 1;
+      min-height: 220px;
+      background: #000;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(1);
+    }
+    video.mirrored {
+      transform: scaleX(-1);
+    }
+
+    .placeholder {
+      position: absolute;
+      color: var(--muted);
+      font-size: 0.95rem;
+      text-align: center;
+      padding: 20px;
+      pointer-events: none;
+    }
+
+    .controls {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .slider-row {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.85rem;
+      color: var(--muted);
+      padding: 2px 4px;
+    }
+    .slider-row.visible { display: flex; }
+    .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+
+    button, select {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: #222834;
+      color: var(--text);
+      border-radius: 12px;
+      padding: 11px 12px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      width: 100%;
+      padding: 13px;
+      font-size: 1rem;
+    }
+
+    .primary.stop {
+      background: var(--danger);
+      border-color: var(--danger);
+    }
+
+    .hint {
+      font-size: 0.76rem;
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.35;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>iPhone Webcam</h1>
+    <div class="badge">
+      <span id="statusDot" class="dot"></span>
+      <span id="statusText">Idle</span>
+    </div>
+  </header>
+
+  <div class="preview-wrap">
+    <video id="preview" autoplay playsinline muted></video>
+    <div id="placeholder" class="placeholder">
+      Tap <strong>Start Camera</strong> below to stream to your Windows PC.
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="toggleBtn" class="primary">Start Camera</button>
+
+    <div id="zoomRow" class="slider-row">
+      <span>Zoom</span>
+      <input id="zoomSlider" type="range" min="1" max="5" step="0.1" value="1" />
+      <span id="zoomVal">1.0x</span>
+    </div>
+
+    <div class="row">
+      <button id="flipBtn">Camera: Back</button>
+      <select id="resSelect" aria-label="Resolution">
+        <option value="1280x720" selected>720p (Smooth)</option>
+        <option value="1920x1080">1080p (HD)</option>
+        <option value="640x480">480p (Low Latency)</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <button id="torchBtn" disabled>Flashlight: Off</button>
+      <button id="fitBtn">PC Crop: Fit</button>
+    </div>
+
+    <div class="row">
+      <button id="mirrorBtn">Mirror: Off</button>
+      <button id="wakeBtn">Keep Awake: Auto</button>
+    </div>
+
+    <div class="hint">
+      Keep Safari open in the foreground while streaming. Select <strong>OBS Virtual Camera</strong> in Zoom, Meet, Teams, or Discord.
+    </div>
+  </div>
+
+  <script>
+    const preview = document.getElementById("preview");
+    const placeholder = document.getElementById("placeholder");
+    const toggleBtn = document.getElementById("toggleBtn");
+    const flipBtn = document.getElementById("flipBtn");
+    const resSelect = document.getElementById("resSelect");
+    const torchBtn = document.getElementById("torchBtn");
+    const fitBtn = document.getElementById("fitBtn");
+    const mirrorBtn = document.getElementById("mirrorBtn");
+    const wakeBtn = document.getElementById("wakeBtn");
+    const zoomRow = document.getElementById("zoomRow");
+    const zoomSlider = document.getElementById("zoomSlider");
+    const zoomVal = document.getElementById("zoomVal");
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+
+    let pc = null;
+    let stream = null;
+    let wakeLock = null;
+    let facingMode = "environment";
+    let mirrored = false;
+    let torchOn = false;
+    let fitMode = "fit";
+    let isRunning = false;
+
+    function setStatus(text, state = "") {
+      statusText.textContent = text;
+      statusDot.className = "dot" + (state ? " " + state : "");
+    }
+
+    async function pushServerSettings(payload) {
+      try {
+        await fetch("/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+      } catch {}
+    }
+
+    function setupTrackCapabilities(track) {
+      const caps = typeof track.getCapabilities === "function" ? track.getCapabilities() : {};
+      if (caps.zoom) {
+        zoomSlider.min = caps.zoom.min ?? 1;
+        zoomSlider.max = Math.min(caps.zoom.max ?? 5, 8);
+        zoomSlider.step = caps.zoom.step || 0.1;
+        zoomSlider.value = caps.zoom.min ?? 1;
+        zoomVal.textContent = Number(zoomSlider.value).toFixed(1) + "x";
+        zoomRow.classList.add("visible");
+      } else {
+        zoomRow.classList.remove("visible");
+      }
+
+      torchOn = false;
+      torchBtn.textContent = "Flashlight: Off";
+      torchBtn.disabled = !caps.torch;
+    }
+
+    async function acquireWakeLock() {
+      if (!("wakeLock" in navigator)) {
+        wakeBtn.textContent = "Keep Awake: N/A";
+        return;
+      }
+      try {
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeBtn.textContent = "Keep Awake: On";
+        wakeLock.addEventListener("release", () => {
+          wakeBtn.textContent = "Keep Awake: Off";
+        });
+      } catch {
+        wakeBtn.textContent = "Keep Awake: Off";
+      }
+    }
+
+    async function releaseWakeLock() {
+      if (wakeLock) {
+        try { await wakeLock.release(); } catch {}
+        wakeLock = null;
+      }
+      wakeBtn.textContent = "Keep Awake: Auto";
+    }
+
+    async function startStream() {
+      const [width, height] = resSelect.value.split("x").map(Number);
+
+      setStatus("Starting camera...", "warn");
+      toggleBtn.disabled = true;
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: width },
+            height: { ideal: height },
+            frameRate: { ideal: 30, max: 30 }
+          }
+        });
+
+        preview.srcObject = stream;
+        placeholder.style.display = "none";
+
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack) setupTrackCapabilities(videoTrack);
+
+        pc = new RTCPeerConnection({ iceServers: [] });
+        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+        pc.onconnectionstatechange = () => {
+          const s = pc.connectionState;
+          if (s === "connected") {
+            setStatus("Streaming to PC", "ok");
+          } else if (s === "connecting") {
+            setStatus("Connecting...", "warn");
+          } else if (s === "failed" || s === "disconnected" || s === "closed") {
+            setStatus("Disconnected", "err");
+          }
+        };
+
+        setStatus("Connecting to PC...", "warn");
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+
+        await new Promise((resolve) => {
+          if (pc.iceGatheringState === "complete") return resolve();
+          const onState = () => {
+            if (pc.iceGatheringState === "complete") {
+              pc.removeEventListener("icegatheringstatechange", onState);
+              resolve();
+            }
+          };
+          pc.addEventListener("icegatheringstatechange", onState);
+          setTimeout(resolve, 2000);
+        });
+
+        const resp = await fetch("/offer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sdp: pc.localDescription.sdp,
+            type: pc.localDescription.type
+          })
+        });
+
+        if (!resp.ok) {
+          throw new Error("Server error: " + resp.status);
+        }
+
+        const answer = await resp.json();
+        await pc.setRemoteDescription(answer);
+
+        isRunning = true;
+        toggleBtn.textContent = "Stop Camera";
+        toggleBtn.classList.add("stop");
+        await acquireWakeLock();
+      } catch (err) {
+        console.error(err);
+        setStatus("Error: " + err.message, "err");
+        await stopStream(false);
+      } finally {
+        toggleBtn.disabled = false;
+      }
+    }
+
+    async function stopStream(resetStatus = true) {
+      isRunning = false;
+      torchOn = false;
+      torchBtn.disabled = true;
+      torchBtn.textContent = "Flashlight: Off";
+      zoomRow.classList.remove("visible");
+
+      if (pc) {
+        pc.close();
+        pc = null;
+      }
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+      }
+      preview.srcObject = null;
+      placeholder.style.display = "block";
+      toggleBtn.textContent = "Start Camera";
+      toggleBtn.classList.remove("stop");
+      await releaseWakeLock();
+      if (resetStatus) {
+        setStatus("Idle");
+      }
+    }
+
+    toggleBtn.addEventListener("click", async () => {
+      if (isRunning) {
+        await stopStream(true);
+      } else {
+        await startStream();
+      }
+    });
+
+    flipBtn.addEventListener("click", async () => {
+      facingMode = facingMode === "environment" ? "user" : "environment";
+      flipBtn.textContent = facingMode === "environment" ? "Camera: Back" : "Camera: Front";
+      if (isRunning) {
+        await stopStream(false);
+        await startStream();
+      }
+    });
+
+    resSelect.addEventListener("change", async () => {
+      if (isRunning) {
+        await stopStream(false);
+        await startStream();
+      }
+    });
+
+    zoomSlider.addEventListener("input", async () => {
+      const z = Number(zoomSlider.value);
+      zoomVal.textContent = z.toFixed(1) + "x";
+      const track = stream?.getVideoTracks()[0];
+      if (track) {
+        try {
+          await track.applyConstraints({ advanced: [{ zoom: z }] });
+        } catch {}
+      }
+    });
+
+    torchBtn.addEventListener("click", async () => {
+      const track = stream?.getVideoTracks()[0];
+      if (!track) return;
+      torchOn = !torchOn;
+      try {
+        await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+        torchBtn.textContent = "Flashlight: " + (torchOn ? "On" : "Off");
+      } catch {
+        torchOn = !torchOn;
+      }
+    });
+
+    fitBtn.addEventListener("click", async () => {
+      fitMode = fitMode === "fit" ? "fill" : "fit";
+      fitBtn.textContent = "PC Crop: " + (fitMode === "fit" ? "Fit" : "Fill");
+      await pushServerSettings({ fit_mode: fitMode });
+    });
+
+    mirrorBtn.addEventListener("click", async () => {
+      mirrored = !mirrored;
+      preview.classList.toggle("mirrored", mirrored);
+      mirrorBtn.textContent = "Mirror: " + (mirrored ? "On" : "Off");
+      await pushServerSettings({ mirror: mirrored });
+    });
+
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState === "visible" && isRunning) {
+        await acquireWakeLock();
+      }
+    });
+  </script>
+</body>
+</html>

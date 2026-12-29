@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>iPhone Webcam — PC Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --card: #181c24;
+      --border: #2a3140;
+      --text: #f3f5f8;
+      --muted: #98a2b3;
+      --accent: #3b82f6;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px;
+      max-width: 440px;
+      width: 100%;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      align-items: center;
+    }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .url {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #101319;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 0.9rem;
+      word-break: break-all;
+    }
+    .qr-box {
+      padding: 12px;
+      background: #ffffff;
+      border-radius: 14px;
+      line-height: 0;
+    }
+    .status {
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+    .status strong.connected { color: var(--ok); }
+    .controls {
+      display: flex;
+      gap: 10px;
+      width: 100%;
+    }
+    button {
+      flex: 1;
+      border: 1px solid var(--border);
+      background: #222834;
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>iPhone Webcam — Scan to Connect</h1>
+    <div class="qr-box">{{QR_SVG}}</div>
+    <div class="url">{{IPHONE_URL}}</div>
+    <div class="status" id="status">Checking server...</div>
+    <div class="controls">
+      <button id="fitBtn">Aspect: Fit</button>
+      <button id="mirrorBtn">Mirror Output: Off</button>
+    </div>
+  </div>
+  <script>
+    const statusEl = document.getElementById("status");
+    const fitBtn = document.getElementById("fitBtn");
+    const mirrorBtn = document.getElementById("mirrorBtn");
+    let currentFit = "fit";
+    let currentMirror = false;
+
+    async function refresh() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        currentFit = data.fit_mode || "fit";
+        currentMirror = !!data.mirror;
+        fitBtn.textContent = "Aspect: " + (currentFit === "fit" ? "Fit (Bars)" : "Fill (Crop)");
+        mirrorBtn.textContent = "Mirror Output: " + (currentMirror ? "On" : "Off");
+        statusEl.innerHTML = data.connected
+          ? `<strong class="connected">Connected</strong> — ${data.camera} (${data.resolution})`
+          : `Waiting for iPhone — ${data.camera} (${data.resolution})`;
+      } catch {
+        statusEl.textContent = "Server offline";
+      }
+    }
+
+    async function updateSettings(payload) {
+      await fetch("/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      await refresh();
+    }
+
+    fitBtn.addEventListener("click", () => {
+      updateSettings({ fit_mode: currentFit === "fit" ? "fill" : "fit" });
+    });
+
+    mirrorBtn.addEventListener("click", () => {
+      updateSettings({ mirror: !currentMirror });
+    });
+
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>
