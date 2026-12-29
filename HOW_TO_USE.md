@@ -28,7 +28,24 @@ Use your iPhone as a wireless webcam on Windows with Zoom, Google Meet, Microsof
   * **Fit:** Shows the full iPhone frame with black bars if needed (no cropping, no stretching).
   * **Fill:** Center-crops to fill 16:9 widescreen without stretching.
 * **Mirror:** Flips the image horizontally (both on your iPhone preview and on your PC output).
+* **Mode:** Switch between `Wi-Fi (WebRTC)` (default) and `USB / TCP` (for Android `adb reverse` over USB-C).
 * **Keep Awake:** Keeps your iPhone screen from locking while Safari is in the foreground.
+
+---
+
+## 2B. Connecting via USB / USB-C (Optional)
+
+You can still use **Wi-Fi** anytime, or connect over **USB**:
+
+### Option A: USB Tethering (Works on Both iPhone & Android)
+1. Plug your phone into your PC via USB / USB-C.
+2. Enable **USB Tethering** (Android: *Settings → Hotspot & tethering → USB tethering*) or **Personal Hotspot** (iPhone: *Allow Others to Join*, with Apple Devices/iTunes installed on Windows).
+3. Start `start.bat` — it automatically detects the USB network IP and prints it under `Alt / USB IP`. Open that URL on your phone with **Mode: Wi-Fi (WebRTC)**.
+
+### Option B: Android USB-C Without Tethering (`adb reverse`)
+1. Enable **USB Debugging** on your Android phone and plug in USB-C.
+2. Run `start.bat`, then double-click `usb_android.bat`.
+3. Open `https://localhost:8443/?mode=usb` in Android Chrome and tap **Start Camera**.
 
 ### On Your PC (`https://localhost:8443/qr`)
 * View a crisp QR code, live connection status, and toggle **Fit / Fill** or **Mirror Output** from your PC browser.

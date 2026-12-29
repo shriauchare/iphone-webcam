@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>iPhone Webcam</title>
+  <title>Phone Webcam</title>
   <style>
     :root {
       --bg: #0f1115;
@@ -167,7 +167,7 @@
 </head>
 <body>
   <header>
-    <h1>iPhone Webcam</h1>
+    <h1>Phone Webcam</h1>
     <div class="badge">
       <span id="statusDot" class="dot"></span>
       <span id="statusText">Idle</span>
@@ -206,11 +206,16 @@
 
     <div class="row">
       <button id="mirrorBtn">Mirror: Off</button>
-      <button id="wakeBtn">Keep Awake: Auto</button>
+      <select id="modeSelect" aria-label="Connection Mode">
+        <option value="webrtc" selected>Mode: Wi-Fi (WebRTC)</option>
+        <option value="usb">Mode: USB / TCP</option>
+      </select>
     </div>
 
+    <button id="wakeBtn">Keep Awake: Auto</button>
+
     <div class="hint">
-      Keep Safari open in the foreground while streaming. Select <strong>OBS Virtual Camera</strong> in Zoom, Meet, Teams, or Discord.
+      Keep browser open in foreground. Select <strong>OBS Virtual Camera</strong> in Zoom, Meet, Teams, or Discord.
     </div>
   </div>
 
@@ -223,6 +228,7 @@
     const torchBtn = document.getElementById("torchBtn");
     const fitBtn = document.getElementById("fitBtn");
     const mirrorBtn = document.getElementById("mirrorBtn");
+    const modeSelect = document.getElementById("modeSelect");
     const wakeBtn = document.getElementById("wakeBtn");
     const zoomRow = document.getElementById("zoomRow");
     const zoomSlider = document.getElementById("zoomSlider");
@@ -231,6 +237,8 @@
     const statusText = document.getElementById("statusText");
 
     let pc = null;
+    let ws = null;
+    let wsTimer = null;
     let stream = null;
     let wakeLock = null;
     let facingMode = "environment";
@@ -238,6 +246,11 @@
     let torchOn = false;
     let fitMode = "fit";
     let isRunning = false;
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mode") === "usb") {
+      modeSelect.value = "usb";
+    }
 
     function setStatus(text, state = "") {
       statusText.textContent = text;
@@ -296,6 +309,99 @@
       wakeBtn.textContent = "Keep Awake: Auto";
     }
 
+    async function startWebRTC() {
+      pc = new RTCPeerConnection({ iceServers: [] });
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+      pc.onconnectionstatechange = () => {
+        const s = pc.connectionState;
+        if (s === "connected") {
+          setStatus("Streaming (Wi-Fi)", "ok");
+        } else if (s === "connecting") {
+          setStatus("Connecting...", "warn");
+        } else if (s === "failed" || s === "disconnected" || s === "closed") {
+          setStatus("Disconnected", "err");
+        }
+      };
+
+      setStatus("Connecting to PC...", "warn");
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      await new Promise((resolve) => {
+        if (pc.iceGatheringState === "complete") return resolve();
+        const onState = () => {
+          if (pc.iceGatheringState === "complete") {
+            pc.removeEventListener("icegatheringstatechange", onState);
+            resolve();
+          }
+        };
+        pc.addEventListener("icegatheringstatechange", onState);
+        setTimeout(resolve, 2000);
+      });
+
+      const resp = await fetch("/offer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sdp: pc.localDescription.sdp,
+          type: pc.localDescription.type
+        })
+      });
+
+      if (!resp.ok) {
+        throw new Error("Server error: " + resp.status);
+      }
+
+      const answer = await resp.json();
+      await pc.setRemoteDescription(answer);
+    }
+
+    async function startUsbWebSocket() {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${proto}//${location.host}/ws-video`;
+      setStatus("Connecting (USB/TCP)...", "warn");
+
+      await new Promise((resolve, reject) => {
+        ws = new WebSocket(wsUrl);
+        ws.binaryType = "arraybuffer";
+        ws.onopen = () => resolve();
+        ws.onerror = () => reject(new Error("WebSocket connection failed"));
+      });
+
+      ws.onclose = () => {
+        if (isRunning) setStatus("Disconnected", "err");
+      };
+
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      let sending = false;
+
+      setStatus("Streaming (USB/TCP)", "ok");
+      wsTimer = setInterval(() => {
+        if (!ws || ws.readyState !== WebSocket.OPEN || sending) return;
+        if (!preview.videoWidth || !preview.videoHeight) return;
+
+        if (canvas.width !== preview.videoWidth || canvas.height !== preview.videoHeight) {
+          canvas.width = preview.videoWidth;
+          canvas.height = preview.videoHeight;
+        }
+
+        sending = true;
+        ctx.drawImage(preview, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(
+          (blob) => {
+            if (blob && ws && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 512 * 1024) {
+              ws.send(blob);
+            }
+            sending = false;
+          },
+          "image/jpeg",
+          0.78
+        );
+      }, 33);
+    }
+
     async function startStream() {
       const [width, height] = resSelect.value.split("x").map(Number);
 
@@ -319,51 +425,11 @@
         const videoTrack = stream.getVideoTracks()[0];
         if (videoTrack) setupTrackCapabilities(videoTrack);
 
-        pc = new RTCPeerConnection({ iceServers: [] });
-        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-
-        pc.onconnectionstatechange = () => {
-          const s = pc.connectionState;
-          if (s === "connected") {
-            setStatus("Streaming to PC", "ok");
-          } else if (s === "connecting") {
-            setStatus("Connecting...", "warn");
-          } else if (s === "failed" || s === "disconnected" || s === "closed") {
-            setStatus("Disconnected", "err");
-          }
-        };
-
-        setStatus("Connecting to PC...", "warn");
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-
-        await new Promise((resolve) => {
-          if (pc.iceGatheringState === "complete") return resolve();
-          const onState = () => {
-            if (pc.iceGatheringState === "complete") {
-              pc.removeEventListener("icegatheringstatechange", onState);
-              resolve();
-            }
-          };
-          pc.addEventListener("icegatheringstatechange", onState);
-          setTimeout(resolve, 2000);
-        });
-
-        const resp = await fetch("/offer", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sdp: pc.localDescription.sdp,
-            type: pc.localDescription.type
-          })
-        });
-
-        if (!resp.ok) {
-          throw new Error("Server error: " + resp.status);
+        if (modeSelect.value === "usb") {
+          await startUsbWebSocket();
+        } else {
+          await startWebRTC();
         }
-
-        const answer = await resp.json();
-        await pc.setRemoteDescription(answer);
 
         isRunning = true;
         toggleBtn.textContent = "Stop Camera";
@@ -385,6 +451,14 @@
       torchBtn.textContent = "Flashlight: Off";
       zoomRow.classList.remove("visible");
 
+      if (wsTimer) {
+        clearInterval(wsTimer);
+        wsTimer = null;
+      }
+      if (ws) {
+        ws.close();
+        ws = null;
+      }
       if (pc) {
         pc.close();
         pc = null;
@@ -421,6 +495,13 @@
     });
 
     resSelect.addEventListener("change", async () => {
+      if (isRunning) {
+        await stopStream(false);
+        await startStream();
+      }
+    });
+
+    modeSelect.addEventListener("change", async () => {
       if (isRunning) {
         await stopStream(false);
         await startStream();

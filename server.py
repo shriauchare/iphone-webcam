@@ -1,7 +1,8 @@
-"""iPhone-to-Windows Virtual Webcam Server using WebRTC + OBS Virtual Camera."""
+"""Phone-to-Windows Virtual Webcam Server (Wi-Fi WebRTC + USB WebSocket)."""
 
 import argparse
 import asyncio
+import io
 import json
 import logging
 import ssl
@@ -11,10 +12,10 @@ import av
 import numpy as np
 import pyvirtualcam
 import qrcode
-from aiohttp import web
+from aiohttp import WSMsgType, web
 from aiortc import RTCPeerConnection, RTCSessionDescription
 
-from cert_utils import ensure_self_signed_cert, get_local_ip
+from cert_utils import ensure_self_signed_cert, get_all_local_ips
 
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "static"
@@ -77,15 +78,22 @@ def format_frame(
         canvas[y_off : y_off + scaled_h, x_off : x_off + scaled_w] = resized
         return canvas
 
-    # Center-crop for "fill" mode
     x_off = max(0, (scaled_w - target_w) // 2)
     y_off = max(0, (scaled_h - target_h) // 2)
     cropped = resized[y_off : y_off + target_h, x_off : x_off + target_w]
     return np.ascontiguousarray(cropped)
 
 
+def decode_jpeg_frame(data: bytes) -> av.VideoFrame:
+    """Decode a single JPEG payload into a PyAV VideoFrame."""
+    with av.open(io.BytesIO(data), format="mjpeg") as container:
+        for frame in container.decode(video=0):
+            return frame
+    raise ValueError("Empty JPEG frame")
+
+
 class VirtualCamStreamer:
-    """Manages a single active WebRTC peer connection and feeds frames to pyvirtualcam."""
+    """Manages active WebRTC or WebSocket video streams and feeds frames to pyvirtualcam."""
 
     def __init__(self, width: int, height: int, fps: int, fit_mode: str = "fit") -> None:
         self.width = width
@@ -95,6 +103,7 @@ class VirtualCamStreamer:
         self.mirror = False
         self.cam: pyvirtualcam.Camera | None = None
         self.active_pc: RTCPeerConnection | None = None
+        self.active_ws: web.WebSocketResponse | None = None
         self.video_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
 
@@ -127,21 +136,39 @@ class VirtualCamStreamer:
             self.cam = None
             logger.info("Virtual camera closed.")
 
+    def is_connected(self) -> bool:
+        webrtc_ok = (
+            self.active_pc is not None and self.active_pc.connectionState == "connected"
+        )
+        ws_ok = self.active_ws is not None and not self.active_ws.closed
+        return webrtc_ok or ws_ok
+
+    async def _close_existing_unlocked(self) -> None:
+        if self.video_task is not None and not self.video_task.done():
+            self.video_task.cancel()
+            try:
+                await self.video_task
+            except asyncio.CancelledError:
+                pass
+            self.video_task = None
+
+        if self.active_pc is not None:
+            await self.active_pc.close()
+            self.active_pc = None
+
+        if self.active_ws is not None and not self.active_ws.closed:
+            await self.active_ws.close()
+        self.active_ws = None
+
     async def replace_peer_connection(self, pc: RTCPeerConnection) -> None:
         async with self._lock:
-            if self.video_task is not None and not self.video_task.done():
-                self.video_task.cancel()
-                try:
-                    await self.video_task
-                except asyncio.CancelledError:
-                    pass
-                self.video_task = None
-
-            if self.active_pc is not None:
-                await self.active_pc.close()
-                self.active_pc = None
-
+            await self._close_existing_unlocked()
             self.active_pc = pc
+
+    async def replace_websocket(self, ws: web.WebSocketResponse) -> None:
+        async with self._lock:
+            await self._close_existing_unlocked()
+            self.active_ws = ws
 
     async def consume_video_track(self, track, pc: RTCPeerConnection) -> None:
         """Read frames from the incoming WebRTC track and write them to pyvirtualcam."""
@@ -162,32 +189,37 @@ class VirtualCamStreamer:
                 self.cam.send(img)
                 frame_count += 1
                 if frame_count == 1:
-                    logger.info("Receiving live video from iPhone (%dx%d)!", frame.width, frame.height)
+                    logger.info("Receiving WebRTC video (%dx%d)!", frame.width, frame.height)
         except asyncio.CancelledError:
             pass
         except Exception as exc:
-            logger.info("Video stream ended (%s).", exc)
+            logger.info("WebRTC stream ended (%s).", exc)
         finally:
             if self.active_pc is pc:
                 self.send_blank_frame()
-                logger.info("iPhone disconnected (virtual cam cleared).")
+                logger.info("Phone disconnected (virtual cam cleared).")
 
 
-def print_banner(url: str, pc_url: str, cam_device: str, width: int, height: int, fps: int) -> None:
+def print_banner(
+    urls: list[str], pc_url: str, cam_device: str, width: int, height: int, fps: int
+) -> None:
+    primary_url = urls[0]
     qr = qrcode.QRCode(border=1)
-    qr.add_data(url)
+    qr.add_data(primary_url)
     qr.make(fit=True)
 
     print("\n" + "=" * 60)
-    print("  iPhone Webcam Server Running")
+    print("  Phone Webcam Server Running (Wi-Fi + USB)")
     print(f"  Virtual Camera : {cam_device} ({width}x{height} @ {fps}fps)")
-    print(f"  Open on iPhone : {url}")
+    print(f"  Open on Phone  : {primary_url}")
+    for extra in urls[1:]:
+        print(f"  Alt / USB IP   : {extra}")
     print(f"  PC Dashboard   : {pc_url}")
     print("=" * 60)
     qr.print_ascii(invert=True)
-    print("  First-time Safari note:")
-    print("  Tap 'Show Details' -> 'Visit this website' to trust the")
-    print("  local self-signed certificate.")
+    print("  First-time browser note:")
+    print("  iPhone Safari : 'Show Details' -> 'Visit this website'")
+    print("  Android Chrome: 'Advanced' -> 'Proceed (unsafe)'")
     print("  Press Ctrl+C to stop.")
     print("=" * 60 + "\n")
 
@@ -213,8 +245,7 @@ def create_app(streamer: VirtualCamStreamer, iphone_url: str) -> web.Application
                 "fps": streamer.fps,
                 "fit_mode": streamer.fit_mode,
                 "mirror": streamer.mirror,
-                "connected": streamer.active_pc is not None
-                and streamer.active_pc.connectionState == "connected",
+                "connected": streamer.is_connected(),
             }
         )
 
@@ -268,11 +299,44 @@ def create_app(streamer: VirtualCamStreamer, iphone_url: str) -> web.Application
             ),
         )
 
+    async def ws_video(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(max_msg_size=8 * 1024 * 1024)
+        await ws.prepare(request)
+        await streamer.replace_websocket(ws)
+        logger.info("USB/TCP WebSocket client connected.")
+        frame_count = 0
+
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.BINARY and streamer.cam is not None:
+                    frame = decode_jpeg_frame(msg.data)
+                    img = format_frame(
+                        frame,
+                        streamer.width,
+                        streamer.height,
+                        streamer.fit_mode,
+                        streamer.mirror,
+                    )
+                    streamer.cam.send(img)
+                    frame_count += 1
+                    if frame_count == 1:
+                        logger.info(
+                            "Receiving USB/TCP video (%dx%d)!",
+                            frame.width,
+                            frame.height,
+                        )
+                elif msg.type == WSMsgType.ERROR:
+                    logger.warning("WebSocket error: %s", ws.exception())
+        finally:
+            if streamer.active_ws is ws:
+                streamer.active_ws = None
+                streamer.send_blank_frame()
+                logger.info("USB/TCP WebSocket disconnected (virtual cam cleared).")
+        return ws
+
     async def on_shutdown(_app: web.Application) -> None:
-        if streamer.video_task is not None and not streamer.video_task.done():
-            streamer.video_task.cancel()
-        if streamer.active_pc is not None:
-            await streamer.active_pc.close()
+        async with streamer._lock:
+            await streamer._close_existing_unlocked()
         streamer.stop_camera()
 
     app.router.add_get("/", index)
@@ -281,12 +345,13 @@ def create_app(streamer: VirtualCamStreamer, iphone_url: str) -> web.Application
     app.router.add_get("/health", health)
     app.router.add_post("/settings", settings)
     app.router.add_post("/offer", offer)
+    app.router.add_get("/ws-video", ws_video)
     app.on_shutdown.append(on_shutdown)
     return app
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Use your iPhone as a Windows webcam.")
+    parser = argparse.ArgumentParser(description="Use your iPhone or Android as a Windows webcam.")
     parser.add_argument("--port", type=int, default=8443, help="HTTPS port (default: 8443)")
     parser.add_argument("--width", type=int, default=1280, help="Virtual cam width (default: 1280)")
     parser.add_argument("--height", type=int, default=720, help="Virtual cam height (default: 720)")
@@ -299,8 +364,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    lan_ip = get_local_ip()
-    cert_path, key_path = ensure_self_signed_cert(CERTS_DIR, lan_ip)
+    lan_ips = get_all_local_ips()
+    cert_path, key_path = ensure_self_signed_cert(CERTS_DIR, lan_ips)
 
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_context.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
@@ -313,12 +378,12 @@ def main() -> None:
     )
     streamer.start_camera()
 
-    iphone_url = f"https://{lan_ip}:{args.port}"
+    urls = [f"https://{ip}:{args.port}" for ip in lan_ips]
     pc_url = f"https://localhost:{args.port}/qr"
     cam_name = streamer.cam.device if streamer.cam else "Unknown"
-    print_banner(iphone_url, pc_url, cam_name, args.width, args.height, args.fps)
+    print_banner(urls, pc_url, cam_name, args.width, args.height, args.fps)
 
-    app = create_app(streamer, iphone_url)
+    app = create_app(streamer, urls[0])
     web.run_app(app, host="0.0.0.0", port=args.port, ssl_context=ssl_context, print=None)
 
 

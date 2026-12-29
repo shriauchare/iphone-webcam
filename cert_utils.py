@@ -1,4 +1,4 @@
-"""Local IP detection and self-signed TLS certificate generation for iOS Safari."""
+"""Local IP detection and self-signed TLS certificate generation for iOS Safari & Android Chrome."""
 
 import datetime
 import ipaddress
@@ -24,15 +24,37 @@ def get_local_ip() -> str:
         sock.close()
 
 
-def ensure_self_signed_cert(cert_dir: Path, lan_ip: str) -> tuple[Path, Path]:
-    """Create a self-signed cert/key pair if missing or if the LAN IP changed."""
+def get_all_local_ips() -> list[str]:
+    """Return unique non-loopback IPv4 addresses (Wi-Fi, Ethernet, USB tethering)."""
+    primary = get_local_ip()
+    ips: list[str] = []
+    if primary and primary != "127.0.0.1":
+        ips.append(primary)
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addr = info[4][0]
+            if addr and not addr.startswith("127.") and addr not in ips:
+                ips.append(addr)
+    except OSError:
+        pass
+
+    return ips or ["127.0.0.1"]
+
+
+def ensure_self_signed_cert(cert_dir: Path, lan_ips: list[str] | str) -> tuple[Path, Path]:
+    """Create a self-signed cert/key pair if missing or if the local IP list changed."""
+    if isinstance(lan_ips, str):
+        lan_ips = [lan_ips]
+
     cert_dir.mkdir(parents=True, exist_ok=True)
     cert_path = cert_dir / "cert.pem"
     key_path = cert_dir / "key.pem"
     ip_marker = cert_dir / "lan_ip.txt"
+    marker_value = ",".join(sorted(set(lan_ips)))
 
     if cert_path.exists() and key_path.exists() and ip_marker.exists():
-        if ip_marker.read_text(encoding="utf-8").strip() == lan_ip:
+        if ip_marker.read_text(encoding="utf-8").strip() == marker_value:
             return cert_path, key_path
 
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -47,12 +69,13 @@ def ensure_self_signed_cert(cert_dir: Path, lan_ip: str) -> tuple[Path, Path]:
         x509.DNSName("localhost"),
         x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
     ]
-    try:
-        ip_obj = ipaddress.ip_address(lan_ip)
-        if lan_ip != "127.0.0.1":
-            san_entries.append(x509.IPAddress(ip_obj))
-    except ValueError:
-        pass
+    for ip_str in lan_ips:
+        try:
+            ip_obj = ipaddress.ip_address(ip_str)
+            if ip_str != "127.0.0.1":
+                san_entries.append(x509.IPAddress(ip_obj))
+        except ValueError:
+            pass
 
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (
@@ -75,6 +98,6 @@ def ensure_self_signed_cert(cert_dir: Path, lan_ip: str) -> tuple[Path, Path]:
         )
     )
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    ip_marker.write_text(lan_ip, encoding="utf-8")
+    ip_marker.write_text(marker_value, encoding="utf-8")
 
     return cert_path, key_path
